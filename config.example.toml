@@ -1,0 +1,165 @@
+# imap-watcher configuration (certificate-only authentication, NO username/password)
+# Copy to /etc/imap-watcher/config.toml and restrict permissions (chmod 0640).
+
+[auth]
+# Choose one of two passwordless certificate authentication modes:
+#   "mtls_external" -> Mutual TLS client certificate + SASL EXTERNAL
+#                      (Dovecot, Cyrus, Postfix, Exim, corporate PKI)
+#   "xoauth2_cert"  -> X.509 certificate-signed OAuth2 client credentials + SASL XOAUTH2
+#                      (Microsoft 365 / Exchange Online shared mailboxes; requires [m365] extra)
+mode = "mtls_external"
+
+# PEM-encoded client certificate and private key (private key must be chmod 0600)
+# Tip: With systemd LoadCredential=, you can use "$CREDENTIALS_DIRECTORY/client.key"
+cert_file = "/etc/imap-watcher/certs/client.crt"
+key_file = "/etc/imap-watcher/certs/client.key"
+
+# Optional: CA bundle for verifying the mail server's certificate (if using a private CA)
+# ca_file = "/etc/imap-watcher/certs/ca-bundle.crt"
+
+# Optional: path to a file containing the passphrase if key_file is encrypted
+# key_passphrase_file = "/etc/imap-watcher/certs/key.pass"
+
+# --- Options for mode = "mtls_external" ---
+# Optional SASL EXTERNAL authorization identity (e.g. shared mailbox login/user).
+# Leave empty ("") if the IMAP/SMTP server derives identity directly from the client cert CN/SAN.
+authzid = ""
+
+# --- Options for mode = "xoauth2_cert" (Microsoft 365 / Exchange Online) ---
+# tenant_id = "00000000-0000-0000-0000-000000000000"
+# client_id = "11111111-1111-1111-1111-111111111111"
+# cert_thumbprint = ""  # Optional: auto-computed SHA-1 from cert_file if omitted
+# scope = "https://outlook.office365.com/.default"
+
+
+[imap]
+host = "imap.example.com"
+port = 993
+use_starttls = false
+
+# Email address of the shared mailbox being monitored
+shared_mailbox = "support@example.com"
+
+# Folder to monitor (e.g. "INBOX", or "Shared/support" on Dovecot/Cyrus shared namespaces)
+folder = "INBOX"
+
+# Use RFC 2177 IMAP IDLE for near-instant notifications (falls back to polling if unsupported)
+use_idle = true
+idle_refresh_seconds = 600
+poll_interval_seconds = 30
+socket_timeout_seconds = 30
+
+# Safety: false = record current highest UID on first startup and only process NEW arrivals
+process_existing_on_first_run = false
+
+# Shared mailbox ergonomics: leave messages unread for human agents by default
+mark_as_seen = false
+# Optional IMAP keywords applied to messages that triggered an auto-reply
+add_flags = ["$AutoReplied"]
+
+
+[smtp]
+host = "smtp.example.com"
+port = 465
+use_starttls = false
+
+# Defaults to imap.shared_mailbox if omitted
+from_address = "support@example.com"
+from_name = "Support Desk"
+# reply_to = "support@example.com"
+
+# Set false if your SMTP relay authenticates strictly via mTLS client cert
+# (e.g. Postfix permit_tls_clientcerts) without SASL AUTH EXTERNAL
+authenticate = true
+timeout_seconds = 30
+
+
+[safety]
+# Set true while testing rules; logs matched replies without sending emails
+dry_run = false
+
+# Do not send the same rule's auto-reply to the same sender more than once per N minutes
+cooldown_minutes = 60
+
+# Global hourly circuit breaker
+max_replies_per_hour = 100
+
+# Honor RFC 3834 (Auto-Submitted, Precedence: bulk/list, List-Id, empty Return-Path, etc.)
+ignore_auto_submitted = true
+
+# Substrings matched case-insensitively against sender / reply-to addresses
+ignore_senders = [
+    "mailer-daemon@",
+    "postmaster@",
+    "noreply@",
+    "no-reply@",
+    "do-not-reply@",
+    "donotreply@",
+    "bounce@",
+    "bounces@",
+]
+
+
+[service]
+state_db = "/var/lib/imap-watcher/state.db"
+log_level = "INFO"
+reconnect_min_seconds = 5
+reconnect_max_seconds = 300
+
+
+# ============================================================================
+# Auto-response rules (evaluated in order; first match wins when stop_on_match = true)
+# Available placeholders in reply_subject / reply_body / reply_html:
+#   {subject}, {raw_subject}, {sender_name}, {sender_email}, {mailbox}, {rule_name}
+#   plus any named regex capture groups (?P<name>...) from subject_regex/body_regex/sender_regex
+# ============================================================================
+
+[[rules]]
+name = "urgent-outage-ack"
+enabled = true
+subject_regex = "\\b(outage|urgent|sev1|incident)\\b"
+body_contains = ["production"]
+exclude_subject_regex = "\\bresolved\\b"
+reply_subject = "Re: {subject} [Urgent Received]"
+reply_body = """
+Hello {sender_name},
+
+We have received your urgent production report ("{subject}") in {mailbox}.
+An on-call engineer has been alerted and will respond shortly.
+
+--
+Automated acknowledgement from {mailbox}
+"""
+add_flags = ["$UrgentAck"]
+stop_on_match = true
+
+[[rules]]
+name = "invoice-inquiry"
+enabled = true
+subject_regex = "invoice\\s*#?(?P<invoice_id>[A-Z0-9-]+)"
+reply_subject = "Re: {subject}"
+reply_body = """
+Hello {sender_name},
+
+Thank you for contacting us regarding invoice {invoice_id}.
+Our billing team monitors {mailbox} Monday through Friday and will review your inquiry within 1 business day.
+
+Best regards,
+Support Team
+"""
+stop_on_match = true
+
+[[rules]]
+name = "password-reset-self-service"
+enabled = true
+body_regex = "(forgot|reset)\\s+(my\\s+)?password"
+reply_subject = "Re: {subject}"
+reply_body = """
+Hello {sender_name},
+
+For security reasons, password resets are handled via our self-service portal:
+https://portal.example.com/reset
+
+If you still need assistance, simply reply with your employee ID and an agent will follow up.
+"""
+stop_on_match = true

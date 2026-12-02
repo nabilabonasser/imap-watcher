@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "imap-watcher"
+version = "1.0.0"
+description = "Linux systemd IMAP watcher and rule-based auto-responder for shared mailboxes using certificate-only authentication"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+# Required only when auth.mode = "xoauth2_cert" (e.g., Microsoft 365 / Exchange Online)
+m365 = [
+    "msal>=1.28.0",
+    "cryptography>=42.0.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+imap-watcher = "imap_watcher.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

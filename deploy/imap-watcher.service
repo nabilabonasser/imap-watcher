@@ -1,0 +1,56 @@
+[Unit]
+Description=Certificate-authenticated IMAP Shared Mailbox Watcher & Auto-Responder
+Documentation=file:///opt/imap-watcher/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=imap-watcher
+Group=imap-watcher
+StateDirectory=imap-watcher
+StateDirectoryMode=0750
+ConfigurationDirectory=imap-watcher
+ConfigurationDirectoryMode=0750
+
+# Optional (recommended on systemd >= 247): load private key via systemd credentials
+# so the key stays root-owned (0400) on disk and is only visible in tmpfs to this unit:
+# LoadCredential=client.key:/etc/imap-watcher/certs/client.key
+# Then set in config.toml: key_file = "$CREDENTIALS_DIRECTORY/client.key"
+
+ExecStartPre=/opt/imap-watcher/.venv/bin/imap-watcher --config /etc/imap-watcher/config.toml --check-config
+ExecStart=/opt/imap-watcher/.venv/bin/imap-watcher --config /etc/imap-watcher/config.toml
+
+Restart=on-failure
+RestartSec=10
+WatchdogSec=120
+TimeoutStopSec=30
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+ReadWritePaths=/var/lib/imap-watcher
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
